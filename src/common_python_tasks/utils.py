@@ -114,6 +114,7 @@ def run_command(
     env: dict[str, str] | None = None,
     always_show_command: bool = False,
     dry_run: bool = False,
+    unset_env: Collection[str] | None = None,
 ) -> subprocess.CompletedProcess | None:
     """Run a command as a subprocess and handle errors.
 
@@ -128,6 +129,7 @@ def run_command(
         always_show_command: If `True`, log the command with INFO when not in dry-run
             mode.
         dry_run: If `True`, log the command without executing it.
+        unset_env: Environment variable names to remove after merging overrides.
 
     Returns:
         The `CompletedProcess` instance from the subprocess run, or `None` for dry-run
@@ -151,12 +153,20 @@ def run_command(
         log_dry_run("Would run command: %s", " ".join(command))
         return None
 
-    merged_env = {**os.environ, **env} if env is not None else None
+    merged_env = (
+        {**os.environ, **(env or {})}
+        if env is not None or unset_env is not None
+        else None
+    )
+    if merged_env is not None:
+        for name in unset_env or ():
+            merged_env.pop(name, None)
 
     out = subprocess.run(
         command,
         capture_output=capture_output,
         check=False,
+        shell=False,
         text=True,
         env=merged_env,
     )

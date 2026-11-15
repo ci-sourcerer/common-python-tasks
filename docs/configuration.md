@@ -26,7 +26,17 @@ Ruff uses `RUFF_CONFIG` when set. Otherwise, it discovers `.ruff.toml`, `ruff.to
 | `RELEASE_PRE_SCRIPT` | Run a command before the release steps |
 | `RELEASE_POST_SCRIPT` | Run a command after the release steps |
 
-The package also recognizes uv's `UV_PUBLISH_INDEX` and `UV_PUBLISH_URL` settings. Explicit task arguments take precedence over environment values and project configuration.
+Publishing targets are selected from the first populated source in this order.
+
+1. Explicit task arguments, `--repository` or `--repository-url`.
+2. `COMMON_PYTHON_TASKS_PUBLISH_REPOSITORY` or `COMMON_PYTHON_TASKS_PUBLISH_URL`.
+3. uv's `UV_PUBLISH_INDEX` or `UV_PUBLISH_URL`.
+4. A configured publishable `[[tool.uv.index]]`, using the default entry or the sole publishable entry.
+5. uv's default publishing destination.
+
+Blank environment values are ignored. Specifying both an index and a URL within the winning source fails before builds or release changes begin. Lower-priority settings are ignored. For example, `poe publish-package --repository internal` overrides `UV_PUBLISH_URL`, and `poe release --repository-url https://packages.example.com/legacy/` overrides `UV_PUBLISH_INDEX`.
+
+The publishing subprocess receives the selected target as a command argument and omits `UV_PUBLISH_INDEX` and `UV_PUBLISH_URL` to prevent uv argument conflicts. The parent environment, credentials, check URLs, and other uv settings remain available. `UV_DEFAULT_INDEX` controls dependency resolution and does not select a publishing destination.
 
 ## Container settings
 

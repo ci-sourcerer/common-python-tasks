@@ -1247,8 +1247,19 @@ class TestBumpVersion:
                 assets=[],
             )
 
+    @pytest.mark.parametrize(
+        "target",
+        [
+            {"repository": "internal", "repository_url": None},
+            {
+                "repository": None,
+                "repository_url": "https://packages.example.com/legacy/",
+            },
+        ],
+    )
     def test_release_without_containers_forwards_publish_repository_options(
         self,
+        target,
     ):
         from common_python_tasks.tasks import release_without_containers
 
@@ -1278,14 +1289,12 @@ class TestBumpVersion:
         ):
             release_without_containers(
                 component="patch",
-                repository="internal",
-                repository_url="https://packages.example.com/legacy/",
+                **target,
             )
 
         mock_publish.assert_called_once_with(
             build_first=False,
-            repository="internal",
-            repository_url="https://packages.example.com/legacy/",
+            **target,
         )
 
     def test_release_without_containers_can_disable_changelog_updates(self):
@@ -1927,7 +1936,9 @@ def test_publish_package_uses_uv_publish_command():
         repository=None,
         repository_url=None,
     )
-    mock_run_command.assert_called_once_with(["uv", "publish"])
+    mock_run_command.assert_called_once_with(
+        ["uv", "publish"], unset_env=("UV_PUBLISH_INDEX", "UV_PUBLISH_URL")
+    )
 
 
 def test_publish_package_forwards_repository_options():
@@ -1950,7 +1961,10 @@ def test_publish_package_forwards_repository_options():
     mock_publish_command.assert_called_once_with(
         repository="internal", repository_url=None
     )
-    mock_run_command.assert_called_once_with(["uv", "publish", "--index", "internal"])
+    mock_run_command.assert_called_once_with(
+        ["uv", "publish", "--index", "internal"],
+        unset_env=("UV_PUBLISH_INDEX", "UV_PUBLISH_URL"),
+    )
 
 
 def test_publish_github_release_uses_project_release_tag_when_not_provided():

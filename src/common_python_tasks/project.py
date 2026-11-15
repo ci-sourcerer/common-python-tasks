@@ -18,14 +18,6 @@ LOGGER = logging.getLogger(__name__)
 
 PUBLISH_REPOSITORY_ENV_VAR = "COMMON_PYTHON_TASKS_PUBLISH_REPOSITORY"
 PUBLISH_REPOSITORY_URL_ENV_VAR = "COMMON_PYTHON_TASKS_PUBLISH_URL"
-PUBLISH_REPOSITORY_ENV_VARS = (
-    PUBLISH_REPOSITORY_ENV_VAR,
-    "UV_PUBLISH_INDEX",
-)
-PUBLISH_URL_ENV_VARS = (
-    PUBLISH_REPOSITORY_URL_ENV_VAR,
-    "UV_PUBLISH_URL",
-)
 
 
 def _parse_tool_version_output(output: str, tool_name: str) -> str:
@@ -42,14 +34,6 @@ def _parse_tool_version_output(output: str, tool_name: str) -> str:
         return tokens[-1]
 
     utils.fatal(f"Unable to parse {tool_name} version output: {output!r}")
-
-
-def _find_non_empty_env_override(env_vars: Sequence[str]) -> tuple[str, str] | None:
-    for env_var in env_vars:
-        value = os.getenv(env_var)
-        if value is not None and value.strip():
-            return env_var, value.strip()
-    return None
 
 
 def _resolve_uv_publish_repository_from_config() -> str | None:
@@ -101,27 +85,17 @@ def _resolve_uv_publish_repository_from_config() -> str | None:
 
 
 def _resolve_default_publish_target() -> tuple[str | None, str | None]:
-    repository_override = _find_non_empty_env_override(PUBLISH_REPOSITORY_ENV_VARS)
-    if repository_override is not None:
-        env_var, repository_name = repository_override
-        LOGGER.debug("Using uv publish index %s from %s", repository_name, env_var)
-        return repository_name, None
-
-    config_repository_name = _resolve_uv_publish_repository_from_config()
-    if config_repository_name is not None:
-        LOGGER.debug(
-            "Using uv publish index %s from [[tool.uv.index]] configuration",
-            config_repository_name,
-        )
-        return config_repository_name, None
-
-    repository_url_override = _find_non_empty_env_override(PUBLISH_URL_ENV_VARS)
-    if repository_url_override is None:
-        return None, None
-
-    env_var, repository_url = repository_url_override
-    LOGGER.debug("Using uv publish URL %s from %s", repository_url, env_var)
-    return None, repository_url
+    for repository_var, url_var in (
+        (PUBLISH_REPOSITORY_ENV_VAR, PUBLISH_REPOSITORY_URL_ENV_VAR),
+        ("UV_PUBLISH_INDEX", "UV_PUBLISH_URL"),
+    ):
+        repository = os.getenv(repository_var, "").strip()
+        repository_url = os.getenv(url_var, "").strip()
+        if repository and repository_url:
+            utils.fatal(f"Specify either {repository_var} or {url_var}, not both.")
+        if repository or repository_url:
+            return repository or None, repository_url or None
+    return _resolve_uv_publish_repository_from_config(), None
 
 
 def get_build_command(wheel_only: bool = False) -> list[str]:
@@ -174,6 +148,10 @@ def get_publish_command(
 
     Returns:
         Command tokens for the package publish command.
+
+    Raises:
+        SystemExit: The winning target source specifies both an index and URL,
+            or configured publishing indexes are ambiguous.
     """
     if repository is not None and repository_url is not None:
         utils.fatal("Specify either `repository` or `repository_url`, not both.")

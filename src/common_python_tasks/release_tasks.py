@@ -150,11 +150,13 @@ def _run_release_flow(
         parse_release_stage,
     )
     from .packaging_tasks import bump_version, publish_github_release
+    from .project import get_publish_command
     from .utils import (
         log_dry_run,
         run_command,
     )
 
+    get_publish_command(repository=repository, repository_url=repository_url)
     release_component = parse_release_component(component)
     release_stage = parse_release_stage(stage)
     pre_script = pre_script or os.getenv("RELEASE_PRE_SCRIPT")

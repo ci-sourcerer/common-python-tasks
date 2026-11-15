@@ -20,11 +20,10 @@ def publish_package(
     from .project import get_publish_command
     from .utils import run_command
 
+    command = get_publish_command(repository=repository, repository_url=repository_url)
     if build_first:
         build_package(clean_dist=True)
-    run_command(
-        get_publish_command(repository=repository, repository_url=repository_url)
-    )
+    run_command(command, unset_env=("UV_PUBLISH_INDEX", "UV_PUBLISH_URL"))
 
 
 @tasks.script(
