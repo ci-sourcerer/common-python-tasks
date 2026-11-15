@@ -1426,7 +1426,16 @@
 </tr>
 </tbody>
 </table>
-<p>The package also recognizes uv's <code>UV_PUBLISH_INDEX</code> and <code>UV_PUBLISH_URL</code> settings. Explicit task arguments take precedence over environment values and project configuration.</p>
+<p>Publishing targets are selected from the first populated source in this order.</p>
+<ol>
+<li>Explicit task arguments, <code>--repository</code> or <code>--repository-url</code>.</li>
+<li><code>COMMON_PYTHON_TASKS_PUBLISH_REPOSITORY</code> or <code>COMMON_PYTHON_TASKS_PUBLISH_URL</code>.</li>
+<li>uv's <code>UV_PUBLISH_INDEX</code> or <code>UV_PUBLISH_URL</code>.</li>
+<li>A configured publishable <code>[[tool.uv.index]]</code>, using the default entry or the sole publishable entry.</li>
+<li>uv's default publishing destination.</li>
+</ol>
+<p>Blank environment values are ignored. Specifying both an index and a URL within the winning source fails before builds or release changes begin. Lower-priority settings are ignored. For example, <code>poe publish-package --repository internal</code> overrides <code>UV_PUBLISH_URL</code>, and <code>poe release --repository-url https://packages.example.com/legacy/</code> overrides <code>UV_PUBLISH_INDEX</code>.</p>
+<p>The publishing subprocess receives the selected target as a command argument and omits <code>UV_PUBLISH_INDEX</code> and <code>UV_PUBLISH_URL</code> to prevent uv argument conflicts. The parent environment, credentials, check URLs, and other uv settings remain available. <code>UV_DEFAULT_INDEX</code> controls dependency resolution and does not select a publishing destination.</p>
 <h2 id="container-settings">Container settings</h2>
 <p>Container variables are read by the host-side tasks unless their description explicitly says that they persist in the image. See <a href="../tasks/container-images/">Container images</a> for the generated Dockerfile lifecycle, environment precedence, extensions, and dependency images.</p>
 <h3 id="image-and-build-settings">Image and build settings</h3>
