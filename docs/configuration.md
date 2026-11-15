@@ -49,7 +49,7 @@ Other uv environment settings are inherited by `publish-package` and the package
 | `UV_PUBLISH_NO_ATTESTATIONS` | Disable uploading attestations |
 | `UV_KEYRING_PROVIDER` | Select uv's keyring authentication provider |
 
-See uv's [environment variable reference](https://docs.astral.sh/uv/reference/environment/) for supported values and its [publishing guide](https://docs.astral.sh/uv/concepts/projects/build/#publishing-your-package) for publishing configuration. Availability depends on the installed uv version.
+See uv's [environment variable reference](https://docs.astral.sh/uv/reference/environment/) for supported values and its [publishing guide](https://docs.astral.sh/uv/guides/package/#publishing-your-package) for publishing configuration. Availability depends on the installed uv version.
 
 ## Container settings
 
