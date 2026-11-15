@@ -1436,6 +1436,42 @@
 </ol>
 <p>Blank environment values are ignored. Specifying both an index and a URL within the winning source fails before builds or release changes begin. Lower-priority settings are ignored. For example, <code>poe publish-package --repository internal</code> overrides <code>UV_PUBLISH_URL</code>, and <code>poe release --repository-url https://packages.example.com/legacy/</code> overrides <code>UV_PUBLISH_INDEX</code>.</p>
 <p>The publishing subprocess receives the selected target as a command argument and omits <code>UV_PUBLISH_INDEX</code> and <code>UV_PUBLISH_URL</code> to prevent uv argument conflicts. The parent environment, credentials, check URLs, and other uv settings remain available. <code>UV_DEFAULT_INDEX</code> controls dependency resolution and does not select a publishing destination.</p>
+<p>Other uv environment settings are inherited by <code>publish-package</code> and the package publishing step of <code>release</code>; no CPT aliases are required.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>UV_PUBLISH_TOKEN</code></td>
+<td>Authenticate publishing with a token</td>
+</tr>
+<tr>
+<td><code>UV_PUBLISH_USERNAME</code>, <code>UV_PUBLISH_PASSWORD</code></td>
+<td>Authenticate publishing with a username and password</td>
+</tr>
+<tr>
+<td><code>UV_INDEX_{name}_USERNAME</code>, <code>UV_INDEX_{name}_PASSWORD</code></td>
+<td>Supply credentials for a named index</td>
+</tr>
+<tr>
+<td><code>UV_PUBLISH_CHECK_URL</code></td>
+<td>Check an index for existing distributions and skip duplicate uploads</td>
+</tr>
+<tr>
+<td><code>UV_PUBLISH_NO_ATTESTATIONS</code></td>
+<td>Disable uploading attestations</td>
+</tr>
+<tr>
+<td><code>UV_KEYRING_PROVIDER</code></td>
+<td>Select uv's keyring authentication provider</td>
+</tr>
+</tbody>
+</table>
+<p>See uv's <a href="https://docs.astral.sh/uv/reference/environment/">environment variable reference</a> for supported values and its <a href="https://docs.astral.sh/uv/concepts/projects/build/#publishing-your-package">publishing guide</a> for publishing configuration. Availability depends on the installed uv version.</p>
 <h2 id="container-settings">Container settings</h2>
 <p>Container variables are read by the host-side tasks unless their description explicitly says that they persist in the image. See <a href="../tasks/container-images/">Container images</a> for the generated Dockerfile lifecycle, environment precedence, extensions, and dependency images.</p>
 <h3 id="image-and-build-settings">Image and build settings</h3>
