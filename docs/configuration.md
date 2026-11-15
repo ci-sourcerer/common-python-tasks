@@ -38,6 +38,19 @@ Blank environment values are ignored. Specifying both an index and a URL within 
 
 The publishing subprocess receives the selected target as a command argument and omits `UV_PUBLISH_INDEX` and `UV_PUBLISH_URL` to prevent uv argument conflicts. The parent environment, credentials, check URLs, and other uv settings remain available. `UV_DEFAULT_INDEX` controls dependency resolution and does not select a publishing destination.
 
+Other uv environment settings are inherited by `publish-package` and the package publishing step of `release`; no CPT aliases are required.
+
+| Setting | Purpose |
+| - | - |
+| `UV_PUBLISH_TOKEN` | Authenticate publishing with a token |
+| `UV_PUBLISH_USERNAME`, `UV_PUBLISH_PASSWORD` | Authenticate publishing with a username and password |
+| `UV_INDEX_{name}_USERNAME`, `UV_INDEX_{name}_PASSWORD` | Supply credentials for a named index |
+| `UV_PUBLISH_CHECK_URL` | Check an index for existing distributions and skip duplicate uploads |
+| `UV_PUBLISH_NO_ATTESTATIONS` | Disable uploading attestations |
+| `UV_KEYRING_PROVIDER` | Select uv's keyring authentication provider |
+
+See uv's [environment variable reference](https://docs.astral.sh/uv/reference/environment/) for supported values and its [publishing guide](https://docs.astral.sh/uv/concepts/projects/build/#publishing-your-package) for publishing configuration. Availability depends on the installed uv version.
+
 ## Container settings
 
 Container variables are read by the host-side tasks unless their description explicitly says that they persist in the image. See [Container images](tasks/container-images.md) for the generated Dockerfile lifecycle, environment precedence, extensions, and dependency images.
