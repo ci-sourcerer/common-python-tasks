@@ -1479,6 +1479,7 @@
 </code></pre></div>
 <h2 id="how-the-generated-dockerfile-works">How the generated Dockerfile works</h2>
 <p><code>build-image</code> renders a temporary Dockerfile and uses the project root as its build context. If the project does not provide <code>.dockerignore</code>, the task temporarily supplies a conservative default that includes <code>pyproject.toml</code>, <code>uv.lock</code>, <code>README.md</code>, <code>LICENSE</code>, and the <code>src/</code> tree.</p>
+<p>Managed builds require a current <code>uv.lock</code> in the build context. If the lockfile is missing or stale, run <code>uv lock</code> and include the updated file in the build context.</p>
 <p>The generated Dockerfile contains the following stages.</p>
 <table>
 <thead>
@@ -1489,16 +1490,20 @@
 </thead>
 <tbody>
 <tr>
+<td><code>uv-tool</code></td>
+<td>Supplies the uv binary to build steps through temporary mounts.</td>
+</tr>
+<tr>
 <td><code>builder</code></td>
-<td>Uses the host Python version, installs the installed version of uv, exports the optional <code>debug</code> dependency group, and builds the project wheel.</td>
+<td>Uses the host Python version to build the project wheel.</td>
 </tr>
 <tr>
 <td><code>runtime</code></td>
-<td>Uses the configured Python image variant, installs optional APT packages and dependency-image artifacts, creates the non-root <code>py</code> user, installs the wheel, creates the <code>/pkg</code> package link and entrypoint, and applies container extensions.</td>
+<td>Uses the configured Python image variant and installs the locked runtime dependencies and project wheel into <code>/opt/venv</code>. It also installs optional APT packages and dependency-image artifacts, creates the non-root <code>py</code> user, configures the <code>/pkg</code> link and entrypoint, and applies container extensions.</td>
 </tr>
 <tr>
 <td><code>debug</code></td>
-<td>Extends <code>runtime</code> with the project source and the <code>debug</code> dependency group. This stage exists only when <code>[dependency-groups].debug</code> is non-empty.</td>
+<td>Extends <code>runtime</code> with the project source and the locked <code>debug</code> dependency group. This stage exists only when <code>[dependency-groups].debug</code> is non-empty.</td>
 </tr>
 <tr>
 <td><code>final</code></td>
@@ -1507,6 +1512,8 @@
 </tbody>
 </table>
 <p>The <code>build-image</code> task explicitly builds <code>runtime</code>, or <code>debug</code> when <code>--debug</code> is used. A debug build fails early when the project has no non-empty <code>debug</code> dependency group.</p>
+<p>The managed Python installation excludes default dependency groups. Both targets use <code>/opt/venv/bin</code> on <code>PATH</code>. The template removes the base image's pip before applying extensions and uses uv through build-time mounts.</p>
+<p>Maintainers can verify lockfile installation on slim and Alpine with <code>CPT_DOCKER_INTEGRATION=1 poe test tests/test_managed_dockerfile.py</code>. The tests require a running Docker daemon and network access to download base images and dependencies.</p>
 <p>The task supplies build arguments derived from the current environment and project metadata, including <code>PYTHON_VERSION</code>, <code>UV_VERSION</code>, <code>PACKAGE_VERSION</code>, <code>PACKAGE_NAME</code>, <code>AUTHORS</code>, <code>GIT_COMMIT</code>, <code>PYTHON_VARIANT</code>, and <code>WORKDIR_PATH</code>. It also creates short and fully qualified image tags for the package version and Git commit. A dirty working tree adds <code>-dirty</code> to the commit tag.</p>
 <h3 id="generic-template-reference">Generic template reference</h3>
 <p>The complete templates below are copied from the package source during documentation generation. The preceding stage table explains how their major sections fit together. Run <code>poe update-docs-references</code> after changing either template, or <code>poe check-docs-references</code> to verify that the checked-in copies are current.</p>
@@ -1522,11 +1529,13 @@
 <span class="c"># Variant for the runtime image, e.g. slim, alpine, etc.</span>
 <span class="c"># See https://hub.docker.com/_/python for available variants. Leave empty for no variant.</span>
 <span class="k">ARG</span><span class="w"> </span><span class="nv">PYTHON_VARIANT</span><span class="o">=</span>slim
+<span class="k">ARG</span><span class="w"> </span><span class="nv">UV_VERSION</span><span class="o">=</span>latest
+
+<span class="k">FROM</span><span class="w"> </span><span class="s">ghcr.io/astral-sh/uv:${UV_VERSION:-latest}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="s">uv-tool</span>
 
 <span class="k">FROM</span><span class="w"> </span><span class="s">python:${PYTHON_VERSION}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="s">builder</span>
 
 <span class="k">ARG</span><span class="w"> </span>PACKAGE_VERSION
-<span class="k">ARG</span><span class="w"> </span>UV_VERSION
 
 <span class="o">{</span>%<span class="w"> </span><span class="k">if</span><span class="w"> </span>CONTAINER_ENV_VARS<span class="w"> </span>%<span class="o">}</span>
 <span class="c"># Make configured variables available to package build commands.</span>
@@ -1540,32 +1549,18 @@
 <span class="c"># false dirty-version detection from a partial working tree.</span>
 <span class="k">ENV</span><span class="w"> </span><span class="nv">UV_DYNAMIC_VERSIONING_BYPASS</span><span class="o">=</span><span class="si">${</span><span class="nv">PACKAGE_VERSION</span><span class="si">}</span>
 
-<span class="c"># Install uv for package build and dependency export steps</span>
-<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/pip,id<span class="o">=</span>pip-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>sh<span class="w"> </span>-c<span class="w"> </span><span class="s1">'if [ -n "${UV_VERSION:-}" ]; then \</span>
-<span class="s1">        pip install --root-user-action=ignore "uv==$UV_VERSION"; \</span>
-<span class="s1">    else \</span>
-<span class="s1">        pip install --root-user-action=ignore uv; \</span>
-<span class="s1">    fi'</span>
-
 <span class="c"># Build package</span>
 <span class="k">WORKDIR</span><span class="w"> </span><span class="s">/tmp/build</span>
 <span class="k">COPY</span><span class="w"> </span>.<span class="w"> </span>/tmp/build/
-
-<span class="o">{</span>%<span class="w"> </span><span class="k">if</span><span class="w"> </span>HAS_DEBUG_DEPS<span class="w"> </span>%<span class="o">}</span>
-<span class="c"># Export debug requirements when the project defines a debug dependency group</span>
-<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/uv,id<span class="o">=</span>uv-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span><span class="k">for</span><span class="w"> </span>mount<span class="w"> </span><span class="k">in</span><span class="w"> </span>UV_INDEX_SECRET_MOUNTS<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--mount<span class="o">={{</span><span class="w"> </span>mount<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span>endfor<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>uv<span class="w"> </span><span class="nb">export</span><span class="w"> </span>--frozen<span class="w"> </span>--only-group<span class="w"> </span>debug<span class="w"> </span>--no-hashes<span class="w"> </span>--format<span class="w"> </span>requirements-txt<span class="w"> </span>--output-file<span class="w"> </span>requirements-debug.txt
-<span class="o">{</span>%<span class="w"> </span>endif<span class="w"> </span>%<span class="o">}</span>
 
 <span class="c"># Build the wheel, caching the uv cache directory to speed up subsequent builds.</span>
 <span class="c"># If running this in a CI system, you must be using a persistent builder to take</span>
 <span class="c"># advantage of the cache mount, and you should configure your CI to persist the</span>
 <span class="c"># cache directory between builds</span>
-<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/uv,id<span class="o">=</span>uv-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span><span class="k">for</span><span class="w"> </span>mount<span class="w"> </span><span class="k">in</span><span class="w"> </span>UV_INDEX_SECRET_MOUNTS<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
+<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">from</span><span class="o">=</span>uv-tool,source<span class="o">=</span>/uv,target<span class="o">=</span>/usr/local/bin/uv<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/uv,id<span class="o">=</span>uv-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span><span class="k">for</span><span class="w"> </span>mount<span class="w"> </span><span class="k">in</span><span class="w"> </span>UV_INDEX_SECRET_MOUNTS<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--mount<span class="o">={{</span><span class="w"> </span>mount<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span>endfor<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>uv<span class="w"> </span>build<span class="w"> </span>--wheel
+<span class="w">    </span>uv<span class="w"> </span>build<span class="w"> </span>--wheel<span class="w"> </span>--out-dir<span class="w"> </span>/tmp/wheels
 
 <span class="k">FROM</span><span class="w"> </span><span class="s">python:${PYTHON_VERSION}${PYTHON_VARIANT:+-${PYTHON_VARIANT}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="s">runtime</span>
 <span class="k">ARG</span><span class="w"> </span>PYTHON_VERSION
@@ -1626,11 +1621,21 @@ SCRIPT
 
 <span class="k">WORKDIR</span><span class="w"> </span><span class="s">${WORKDIR_PATH}</span>
 
-<span class="c"># Grab package from builder image</span>
-<span class="k">COPY</span><span class="w"> </span>--from<span class="o">=</span>builder<span class="w"> </span>/tmp/build/dist/*.whl<span class="w"> </span>/tmp/
+<span class="c"># Sync locked dependencies for the runtime platform, then install the built wheel.</span>
+<span class="k">ARG</span><span class="w"> </span>PACKAGE_VERSION
+<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">from</span><span class="o">=</span>uv-tool,source<span class="o">=</span>/uv,target<span class="o">=</span>/usr/local/bin/uv<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mount<span class="o">=</span><span class="nv">from</span><span class="o">=</span>builder,source<span class="o">=</span>/tmp/build,target<span class="o">=</span>/tmp/build,rw<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mount<span class="o">=</span><span class="nv">from</span><span class="o">=</span>builder,source<span class="o">=</span>/tmp/wheels,target<span class="o">=</span>/tmp/wheels<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/uv,id<span class="o">=</span>uv-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span><span class="k">for</span><span class="w"> </span>mount<span class="w"> </span><span class="k">in</span><span class="w"> </span>UV_INDEX_SECRET_MOUNTS<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mount<span class="o">={{</span><span class="w"> </span>mount<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span>endfor<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="nv">UV_DYNAMIC_VERSIONING_BYPASS</span><span class="o">=</span><span class="s2">"</span><span class="si">${</span><span class="nv">PACKAGE_VERSION</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span><span class="nv">UV_PROJECT_ENVIRONMENT</span><span class="o">=</span>/opt/venv<span class="w"> </span><span class="se">\</span>
+<span class="w">        </span>uv<span class="w"> </span>sync<span class="w"> </span>--project<span class="w"> </span>/tmp/build<span class="w"> </span>--python<span class="w"> </span>/usr/local/bin/python<span class="w"> </span>--no-python-downloads<span class="w"> </span><span class="se">\</span>
+<span class="w">        </span>--locked<span class="w"> </span>--no-default-groups<span class="w"> </span>--no-install-project<span class="w"> </span>--no-editable<span class="w"> </span>--link-mode<span class="w"> </span>copy<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="o">&amp;&amp;</span><span class="w"> </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--python<span class="w"> </span>/opt/venv/bin/python<span class="w"> </span>--no-deps<span class="w"> </span>--link-mode<span class="w"> </span>copy<span class="w"> </span>/tmp/wheels/*.whl<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="o">&amp;&amp;</span><span class="w"> </span>/usr/local/bin/python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>uninstall<span class="w"> </span>--yes<span class="w"> </span>--root-user-action<span class="o">=</span>ignore<span class="w"> </span>pip
 
-<span class="c"># Install package</span>
-<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/pip,id<span class="o">=</span>pip-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}</span><span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--root-user-action<span class="o">=</span>ignore<span class="w"> </span>/tmp/*.whl
+<span class="k">ENV</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"/opt/venv/bin:</span><span class="si">${</span><span class="nv">PATH</span><span class="si">}</span><span class="s2">"</span>
+
 <span class="c"># Create symlinks for the package</span>
 <span class="k">ARG</span><span class="w"> </span>PACKAGE_NAME
 <span class="k">ENV</span><span class="w"> </span><span class="nv">PACKAGE_NAME</span><span class="o">=</span><span class="si">${</span><span class="nv">PACKAGE_NAME</span><span class="si">}</span>
@@ -1649,10 +1654,8 @@ SCRIPT
 <span class="c"># This entrypoint is deliberately not configurable via environment variables in order to</span>
 <span class="c"># ensure that the container always uses the entrypoint selected at build time. If the</span>
 <span class="c"># current package does not provide a console script, the entrypoint will default to `python`</span>
-<span class="k">RUN</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"#!/bin/sh</span>
-
-<span class="nb">exec</span><span class="w"> </span><span class="o">{{</span><span class="w"> </span>ENTRYPOINT_COMMAND<span class="p">|</span>default<span class="o">(</span><span class="s1">'python'</span><span class="o">)</span><span class="w"> </span><span class="o">}}</span><span class="w"> </span><span class="se">\"\$</span>@<span class="se">\"</span><span class="s2">" &gt;/pkg/entrypoint.sh \</span>
-<span class="s2">    &amp;&amp; chmod +x /pkg/entrypoint.sh</span>
+<span class="k">RUN</span><span class="w"> </span><span class="nb">printf</span><span class="w"> </span><span class="s1">'%s\n'</span><span class="w"> </span><span class="s1">'#!/bin/sh'</span><span class="w"> </span><span class="s1">''</span><span class="w"> </span><span class="s2">"exec {{ ENTRYPOINT_COMMAND|default('python') }} \"\$@\""</span><span class="w"> </span>&gt;/pkg/entrypoint.sh<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="o">&amp;&amp;</span><span class="w"> </span>chmod<span class="w"> </span>+x<span class="w"> </span>/pkg/entrypoint.sh
 
 <span class="k">ARG</span><span class="w"> </span><span class="nv">RUNTIME_USER</span><span class="o">=</span>py
 <span class="k">USER</span><span class="w"> </span><span class="s">${RUNTIME_USER}</span>
@@ -1662,16 +1665,19 @@ SCRIPT
 <span class="o">{</span>%<span class="w"> </span>endif<span class="w"> </span>%<span class="o">}</span>
 
 <span class="o">{</span>%<span class="w"> </span><span class="k">if</span><span class="w"> </span>HAS_DEBUG_DEPS<span class="w"> </span>%<span class="o">}</span>
-<span class="c"># Optional debug stage: only installs debug deps if they were exported. This stage will not</span>
-<span class="c"># be built by default (the final stage below is the runtime image), and it will safely do</span>
-<span class="c"># nothing if there are no debug requirements</span>
+<span class="c"># The debug target adds its locked dependency group to the runtime environment.</span>
 <span class="k">FROM</span><span class="w"> </span><span class="s">runtime</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="s">debug</span>
 
 <span class="k">USER</span><span class="w"> </span><span class="s">root</span>
 
 <span class="k">COPY</span><span class="w"> </span>--from<span class="o">=</span>builder<span class="w"> </span>/tmp/build<span class="w"> </span>/tmp/build
 
-<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/pip,id<span class="o">=</span>pip-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}</span><span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--root-user-action<span class="o">=</span>ignore<span class="w"> </span>-r<span class="w"> </span>/tmp/build/requirements-debug.txt
+<span class="k">RUN</span><span class="w"> </span>--mount<span class="o">=</span><span class="nv">from</span><span class="o">=</span>uv-tool,source<span class="o">=</span>/uv,target<span class="o">=</span>/usr/local/bin/uv<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mount<span class="o">=</span><span class="nv">type</span><span class="o">=</span>cache,target<span class="o">=</span>/root/.cache/uv,id<span class="o">=</span>uv-cache<span class="o">{{</span><span class="w"> </span>CACHE_ID_SUFFIX<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span><span class="k">for</span><span class="w"> </span>mount<span class="w"> </span><span class="k">in</span><span class="w"> </span>UV_INDEX_SECRET_MOUNTS<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--mount<span class="o">={{</span><span class="w"> </span>mount<span class="w"> </span><span class="o">}}{</span>%<span class="w"> </span>endfor<span class="w"> </span>%<span class="o">}</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="nv">UV_DYNAMIC_VERSIONING_BYPASS</span><span class="o">=</span><span class="s2">"</span><span class="si">${</span><span class="nv">PACKAGE_VERSION</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span><span class="nv">UV_PROJECT_ENVIRONMENT</span><span class="o">=</span>/opt/venv<span class="w"> </span><span class="se">\</span>
+<span class="w">        </span>uv<span class="w"> </span>sync<span class="w"> </span>--project<span class="w"> </span>/tmp/build<span class="w"> </span>--python<span class="w"> </span>/usr/local/bin/python<span class="w"> </span>--no-python-downloads<span class="w"> </span><span class="se">\</span>
+<span class="w">        </span>--locked<span class="w"> </span>--no-default-groups<span class="w"> </span>--group<span class="w"> </span>debug<span class="w"> </span>--no-install-project<span class="w"> </span>--no-editable<span class="w"> </span>--inexact<span class="w"> </span>--link-mode<span class="w"> </span>copy
 
 <span class="k">USER</span><span class="w"> </span><span class="s">${RUNTIME_USER}</span>
 <span class="o">{</span>%<span class="w"> </span>endif<span class="w"> </span>%<span class="o">}</span>
