@@ -1262,13 +1262,17 @@ def test_container_environment_is_available_in_builder_and_runtime():
             "CONTAINER_ENV_VARS": ["BUILD_SETTING=enabled"],
             "HAS_DEBUG_DEPS": True,
             "CONTAINER_APT_PACKAGES": "jq",
+            "UV_INDEX_SECRET_MOUNTS": [
+                "type=secret,id=index,env=UV_INDEX_TEST_PASSWORD"
+            ],
         },
     )
     builder, runtime = dockerfile.split(" AS runtime", 1)
     runtime, derived_stages = runtime.split("FROM runtime AS debug", 1)
-    assert builder.index("ENV BUILD_SETTING=enabled") < builder.index("uv export")
     assert builder.index("ENV BUILD_SETTING=enabled") < builder.index("uv build")
-    assert runtime.index("ENV BUILD_SETTING=enabled") < runtime.index("pip install")
+    assert runtime.index("ENV BUILD_SETTING=enabled") < runtime.index("uv sync")
     assert runtime.count("ENV BUILD_SETTING=enabled") == 1
     assert "FROM runtime AS final" in derived_stages
     assert "apt-get install -y --no-install-recommends jq" in runtime
+    for stage in (builder, runtime, derived_stages):
+        assert "--mount=type=secret,id=index,env=UV_INDEX_TEST_PASSWORD" in stage

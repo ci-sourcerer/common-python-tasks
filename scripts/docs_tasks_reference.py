@@ -279,4 +279,6 @@ def replace_dockerfile_reference(text: str) -> str:
     """
     if len(DOCKERFILE_REFERENCE_PATTERN.findall(text)) != 1:
         raise ValueError("Expected exactly one generated Dockerfile-reference block")
-    return DOCKERFILE_REFERENCE_PATTERN.sub(build_dockerfile_reference(), text)
+    return DOCKERFILE_REFERENCE_PATTERN.sub(
+        lambda _: build_dockerfile_reference(), text
+    )

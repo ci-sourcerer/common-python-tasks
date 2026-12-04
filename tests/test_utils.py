@@ -254,10 +254,14 @@ def test_dockerfile_templates_define_python_variant_argument(filename, stage):
     assert 'org.opencontainers.image.python.variant="${PYTHON_VARIANT}"' in contents
 
 
-def test_application_dockerfile_exports_only_debug_dependencies():
+def test_application_dockerfile_installs_locked_dependencies():
     _, contents = load_data_file("Dockerfile.j2")
 
-    assert "uv export --frozen --only-group debug" in contents
+    runtime, debug = contents.split("FROM runtime AS debug")
+    assert "--locked --no-default-groups --no-install-project" in runtime
+    assert "uv pip install --python /opt/venv/bin/python --no-deps" in runtime
+    assert "--locked --no-default-groups --group debug --no-install-project" in debug
+    assert "--inexact" in debug
 
 
 def test_run_git_cliff_passes_args_and_capture_output_to_run_command():

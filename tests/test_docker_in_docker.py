@@ -115,12 +115,14 @@ def dind_image(tmp_path_factory):
     context = tmp_path_factory.mktemp("dind-image")
     (context / "pyproject.toml").write_text(
         '[project]\nname = "dind-smoke"\nversion = "0.0.0"\n'
+        'requires-python = ">=3.11"\n'
         '[build-system]\nrequires = ["setuptools"]\n'
         'build-backend = "setuptools.build_meta"\n',
         encoding="utf-8",
     )
     (context / "dind_smoke").mkdir()
     (context / "dind_smoke" / "__init__.py").touch()
+    subprocess.run(["uv", "lock"], cwd=context, shell=False, check=True)
     (context / "Dockerfile").write_text(
         render_template_text(
             load_data_file("Dockerfile.j2")[1], {"EXTENSION_CONTENT": _extension()}

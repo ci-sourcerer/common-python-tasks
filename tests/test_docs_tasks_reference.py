@@ -21,6 +21,7 @@ def test_generated_task_reference_is_current():
 def test_generated_dockerfile_reference_is_current():
     current_text = DOCKERFILE_REFERENCE_FILE.read_text(encoding="utf-8")
 
+    assert build_dockerfile_reference() in current_text
     assert replace_dockerfile_reference(current_text) == current_text
 
 

@@ -11,16 +11,23 @@ include_script = "common_python_tasks:tasks(include_tags=['common', 'containers'
 
 `build-image` renders a temporary Dockerfile and uses the project root as its build context. If the project does not provide `.dockerignore`, the task temporarily supplies a conservative default that includes `pyproject.toml`, `uv.lock`, `README.md`, `LICENSE`, and the `src/` tree.
 
+Managed builds require a current `uv.lock` in the build context. If the lockfile is missing or stale, run `uv lock` and include the updated file in the build context.
+
 The generated Dockerfile contains the following stages.
 
 | Stage | Purpose |
 | - | - |
-| `builder` | Uses the host Python version, installs the installed version of uv, exports the optional `debug` dependency group, and builds the project wheel. |
-| `runtime` | Uses the configured Python image variant, installs optional APT packages and dependency-image artifacts, creates the non-root `py` user, installs the wheel, creates the `/pkg` package link and entrypoint, and applies container extensions. |
-| `debug` | Extends `runtime` with the project source and the `debug` dependency group. This stage exists only when `[dependency-groups].debug` is non-empty. |
+| `uv-tool` | Supplies the uv binary to build steps through temporary mounts. |
+| `builder` | Uses the host Python version to build the project wheel. |
+| `runtime` | Uses the configured Python image variant and installs the locked runtime dependencies and project wheel into `/opt/venv`. It also installs optional APT packages and dependency-image artifacts, creates the non-root `py` user, configures the `/pkg` link and entrypoint, and applies container extensions. |
+| `debug` | Extends `runtime` with the project source and the locked `debug` dependency group. This stage exists only when `[dependency-groups].debug` is non-empty. |
 | `final` | Extends `runtime` so tools that build the rendered Dockerfile without selecting a target still produce the normal runtime image. |
 
 The `build-image` task explicitly builds `runtime`, or `debug` when `--debug` is used. A debug build fails early when the project has no non-empty `debug` dependency group.
+
+The managed Python installation excludes default dependency groups. Both targets use `/opt/venv/bin` on `PATH`. The template removes the base image's pip before applying extensions and uses uv through build-time mounts.
+
+Maintainers can verify lockfile installation on slim and Alpine with `CPT_DOCKER_INTEGRATION=1 poe test tests/test_managed_dockerfile.py`. The tests require a running Docker daemon and network access to download base images and dependencies.
 
 The task supplies build arguments derived from the current environment and project metadata, including `PYTHON_VERSION`, `UV_VERSION`, `PACKAGE_VERSION`, `PACKAGE_NAME`, `AUTHORS`, `GIT_COMMIT`, `PYTHON_VARIANT`, and `WORKDIR_PATH`. It also creates short and fully qualified image tags for the package version and Git commit. A dirty working tree adds `-dirty` to the commit tag.
 
@@ -43,11 +50,13 @@ ARG PYTHON_VERSION=3
 # Variant for the runtime image, e.g. slim, alpine, etc.
 # See https://hub.docker.com/_/python for available variants. Leave empty for no variant.
 ARG PYTHON_VARIANT=slim
+ARG UV_VERSION=latest
+
+FROM ghcr.io/astral-sh/uv:${UV_VERSION:-latest} AS uv-tool
 
 FROM python:${PYTHON_VERSION} AS builder
 
 ARG PACKAGE_VERSION
-ARG UV_VERSION
 
 {% if CONTAINER_ENV_VARS %}
 # Make configured variables available to package build commands.
@@ -61,32 +70,18 @@ ENV {{ env_var }}
 # false dirty-version detection from a partial working tree.
 ENV UV_DYNAMIC_VERSIONING_BYPASS=${PACKAGE_VERSION}
 
-# Install uv for package build and dependency export steps
-RUN --mount=type=cache,target=/root/.cache/pip,id=pip-cache{{ CACHE_ID_SUFFIX }} \
-    sh -c 'if [ -n "${UV_VERSION:-}" ]; then \
-        pip install --root-user-action=ignore "uv==$UV_VERSION"; \
-    else \
-        pip install --root-user-action=ignore uv; \
-    fi'
-
 # Build package
 WORKDIR /tmp/build
 COPY . /tmp/build/
-
-{% if HAS_DEBUG_DEPS %}
-# Export debug requirements when the project defines a debug dependency group
-RUN --mount=type=cache,target=/root/.cache/uv,id=uv-cache{{ CACHE_ID_SUFFIX }}{% for mount in UV_INDEX_SECRET_MOUNTS %} \
-    --mount={{ mount }}{% endfor %} \
-    uv export --frozen --only-group debug --no-hashes --format requirements-txt --output-file requirements-debug.txt
-{% endif %}
 
 # Build the wheel, caching the uv cache directory to speed up subsequent builds.
 # If running this in a CI system, you must be using a persistent builder to take
 # advantage of the cache mount, and you should configure your CI to persist the
 # cache directory between builds
-RUN --mount=type=cache,target=/root/.cache/uv,id=uv-cache{{ CACHE_ID_SUFFIX }}{% for mount in UV_INDEX_SECRET_MOUNTS %} \
+RUN --mount=from=uv-tool,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv,id=uv-cache{{ CACHE_ID_SUFFIX }}{% for mount in UV_INDEX_SECRET_MOUNTS %} \
     --mount={{ mount }}{% endfor %} \
-    uv build --wheel
+    uv build --wheel --out-dir /tmp/wheels
 
 FROM python:${PYTHON_VERSION}${PYTHON_VARIANT:+-${PYTHON_VARIANT}} AS runtime
 ARG PYTHON_VERSION
@@ -147,11 +142,21 @@ RUN set -eux; \
 
 WORKDIR ${WORKDIR_PATH}
 
-# Grab package from builder image
-COPY --from=builder /tmp/build/dist/*.whl /tmp/
+# Sync locked dependencies for the runtime platform, then install the built wheel.
+ARG PACKAGE_VERSION
+RUN --mount=from=uv-tool,source=/uv,target=/usr/local/bin/uv \
+    --mount=from=builder,source=/tmp/build,target=/tmp/build,rw \
+    --mount=from=builder,source=/tmp/wheels,target=/tmp/wheels \
+    --mount=type=cache,target=/root/.cache/uv,id=uv-cache{{ CACHE_ID_SUFFIX }}{% for mount in UV_INDEX_SECRET_MOUNTS %} \
+    --mount={{ mount }}{% endfor %} \
+    UV_DYNAMIC_VERSIONING_BYPASS="${PACKAGE_VERSION}" UV_PROJECT_ENVIRONMENT=/opt/venv \
+        uv sync --project /tmp/build --python /usr/local/bin/python --no-python-downloads \
+        --locked --no-default-groups --no-install-project --no-editable --link-mode copy \
+    && uv pip install --python /opt/venv/bin/python --no-deps --link-mode copy /tmp/wheels/*.whl \
+    && /usr/local/bin/python -m pip uninstall --yes --root-user-action=ignore pip
 
-# Install package
-RUN --mount=type=cache,target=/root/.cache/pip,id=pip-cache{{ CACHE_ID_SUFFIX }} pip install --root-user-action=ignore /tmp/*.whl
+ENV PATH="/opt/venv/bin:${PATH}"
+
 # Create symlinks for the package
 ARG PACKAGE_NAME
 ENV PACKAGE_NAME=${PACKAGE_NAME}
@@ -170,9 +175,7 @@ LABEL git.commit=${GIT_COMMIT}
 # This entrypoint is deliberately not configurable via environment variables in order to
 # ensure that the container always uses the entrypoint selected at build time. If the
 # current package does not provide a console script, the entrypoint will default to `python`
-RUN echo "#!/bin/sh
-
-exec {{ ENTRYPOINT_COMMAND|default('python') }} \"\$@\"" >/pkg/entrypoint.sh \
+RUN printf '%s\n' '#!/bin/sh' '' "exec {{ ENTRYPOINT_COMMAND|default('python') }} \"\$@\"" >/pkg/entrypoint.sh \
     && chmod +x /pkg/entrypoint.sh
 
 ARG RUNTIME_USER=py
@@ -183,16 +186,19 @@ USER ${RUNTIME_USER}
 {% endif %}
 
 {% if HAS_DEBUG_DEPS %}
-# Optional debug stage: only installs debug deps if they were exported. This stage will not
-# be built by default (the final stage below is the runtime image), and it will safely do
-# nothing if there are no debug requirements
+# The debug target adds its locked dependency group to the runtime environment.
 FROM runtime AS debug
 
 USER root
 
 COPY --from=builder /tmp/build /tmp/build
 
-RUN --mount=type=cache,target=/root/.cache/pip,id=pip-cache{{ CACHE_ID_SUFFIX }} pip install --root-user-action=ignore -r /tmp/build/requirements-debug.txt
+RUN --mount=from=uv-tool,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv,id=uv-cache{{ CACHE_ID_SUFFIX }}{% for mount in UV_INDEX_SECRET_MOUNTS %} \
+    --mount={{ mount }}{% endfor %} \
+    UV_DYNAMIC_VERSIONING_BYPASS="${PACKAGE_VERSION}" UV_PROJECT_ENVIRONMENT=/opt/venv \
+        uv sync --project /tmp/build --python /usr/local/bin/python --no-python-downloads \
+        --locked --no-default-groups --group debug --no-install-project --no-editable --inexact --link-mode copy
 
 USER ${RUNTIME_USER}
 {% endif %}
