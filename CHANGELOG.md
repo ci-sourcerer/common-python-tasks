@@ -1,3 +1,22 @@
+## [0.14.0] - 2026-12-04
+
+### 🚀 Features
+
+- *(docker)* Enhance Dockerfile and build process with uv integration and locked dependencies
+
+### 🐛 Bug Fixes
+
+- Environment variables for publish
+
+### 📚 Documentation
+
+- *(publishing)* Document inherited uv environment settings
+- *(publishing)* Link to current uv publishing guide
+
+### ⚙️ Miscellaneous Tasks
+
+- *(release)* Set README version 0.14.0
+
 ## [0.13.1] - 2026-11-12
 
 ### 🐛 Bug Fixes
